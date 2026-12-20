@@ -58,6 +58,10 @@ const CONF_GOOD = 60;             // 信頼度がこれ以上なら「良い」
 const CONF_FAIR = 40;             // これ以上なら「ふつう」、未満なら「低い」
 const MIN_READ_CHARS = 20;        // 読み取れた文字がこれより少なければ「読み取れなかった」とみなす
 const SNIPPET_CHARS = 8;          // 根拠として、見つかった言葉の前後に表示する文字数
+// 文字認識の結果は文字だけ受け取る（位置などの細かい情報まで作らせると、試験では時間が約2倍になった）
+const OCR_OUTPUT = { text: true, blocks: false, hocr: false, tsv: false };
+const OCR_PARALLEL = 2;           // 画像を同時に読む数（メモリに余裕があるときだけ）
+const OCR_PARALLEL_MIN_MEMORY = 4; // 同時に読むのは、ブラウザが知らせるメモリがこの GB 以上のとき
 
 // 画面の部品をまとめて取得しておく
 const $ = (id) => document.getElementById(id);
@@ -246,6 +250,27 @@ function setProgress(percent, text) {
   $("ocrProgressText").textContent = text;
 }
 
+// 使える読み取りの部品の数。2枚以上で、ブラウザが「メモリ4GB以上」と知らせるときだけ2つ同時に読む
+// （同時に読むとメモリを多く使うため。iPhone の Safari などメモリを知らせないブラウザでは1つずつ）
+function ocrWorkerCount(total) {
+  const memory = navigator.deviceMemory;
+  return total >= 2 && typeof memory === "number" && memory >= OCR_PARALLEL_MIN_MEMORY ? OCR_PARALLEL : 1;
+}
+
+// 進み具合を表示する。progress は画像ごとの進み具合（0〜1）、active は今読んでいる画像の番号の一覧
+function showOcrProgress(progress, active) {
+  const total = progress.length;
+  const overall = (progress.reduce((sum, p) => sum + p, 0) / total) * 100;
+  const names = `画像${active.map((i) => i + 1).join("・")} / ${total}枚目`;
+  let text;
+  if (!active.length) text = "読み取り結果をまとめています…";
+  else if (active.every((i) => progress[i] >= 1)) text = `${names}の読み取り結果をまとめています…`;
+  else if (active.some((i) => progress[i] > 0)) text = `${names}を読み取っています…`;
+  else text = `${names}を準備しています…`;
+  // バーと文字の % はどちらも全体の進み具合にする
+  setProgress(overall, `${text}（全体 ${Math.round(overall)}%）`);
+}
+
 async function readFlyers() {
   const error = $("ocrError");
   error.textContent = "";
@@ -257,58 +282,72 @@ async function readFlyers() {
   $("ocrProgress").hidden = false;
   setProgress(0, "文字認識の準備をしています…（初めての場合は数十秒かかることがあります）");
 
-  let worker = null;
-  let current = 0;
+  const images = [...flyerImages];          // 読み取り中に画像が変わっても、始めたときの画像を読む
+  const progress = new Array(total).fill(0); // 画像ごとの進み具合（0〜1）
+  const active = new Set();                  // 今読んでいる画像の番号
+  const workers = [];
   try {
-    let Tesseract;
     try {
-      Tesseract = await loadTesseract();
+      const Tesseract = await loadTesseract();
       // 同梱の部品を使うときは、処理部品・日本語データも同梱のものを読む（外部へのデータ取得をしない）
       const paths = USE_BUNDLED_OCR
         ? { workerPath: bundledUrl("worker.min.js"), corePath: bundledUrl("core/"), langPath: bundledUrl("lang"), workerBlobURL: false }
         : {};
-      worker = await Tesseract.createWorker("jpn", 1, {
-        ...paths,
-        logger: (m) => {
-          if (m.status === "recognizing text") {
-            // バーと文字の % はどちらも全体の進み具合にする（画像ごとの % だと、2枚目の途中でバーと合わなくなるため）
-            const overall = ((current + m.progress) / total) * 100;
-            const text = m.progress >= 1
-              ? `画像${current + 1} / ${total}枚目の読み取り結果をまとめています…（全体 ${Math.round(overall)}%）`
-              : `画像${current + 1} / ${total}枚目を読み取っています…（全体 ${Math.round(overall)}%）`;
-            setProgress(overall, text);
-          }
-        },
-      });
-      // まばらに並んだ文字を探す読み方（チラシに向いている）
-      await worker.setParameters({ tessedit_pageseg_mode: "11" });
+      const count = ocrWorkerCount(total);
+      for (let k = 0; k < count; k++) {
+        const slot = { image: -1 }; // この部品が今読んでいる画像の番号
+        const worker = await Tesseract.createWorker("jpn", 1, {
+          ...paths,
+          logger: (m) => {
+            if (m.status === "recognizing text" && slot.image >= 0) {
+              progress[slot.image] = m.progress;
+              showOcrProgress(progress, [...active].sort((a, b) => a - b));
+            }
+          },
+        });
+        // まばらに並んだ文字を探す読み方（チラシに向いている）
+        await worker.setParameters({ tessedit_pageseg_mode: "11" });
+        workers.push({ worker, slot });
+      }
     } catch (err) {
       throw new Error("文字認識の部品を読み込めませんでした。インターネットに接続して、もう一度お試しください。");
     }
 
-    const perImage = [];
-    for (current = 0; current < total; current++) {
-      const img = flyerImages[current];
-      setProgress((current / total) * 100, `画像${current + 1} / ${total}枚目を準備しています…（全体 ${Math.round((current / total) * 100)}%）`);
-      try {
-        const canvas = await imageToCanvas(img.file);
-        const { data } = await worker.recognize(canvas);
-        perImage.push({
-          no: current + 1, name: img.file.name,
-          conf: Math.round(data.confidence),
-          chars: data.text.replace(/\s+/g, "").length,
-          found: findFlyerItems(data.text),
-        });
-      } catch (err) {
-        perImage.push({ no: current + 1, name: img.file.name, failed: true, conf: 0, chars: 0, found: [] });
+    // 部品ごとに、まだ読んでいない画像を順に取って読む
+    const perImage = new Array(total);
+    let next = 0;
+    const run = async ({ worker, slot }) => {
+      while (next < total) {
+        const i = next++;
+        slot.image = i;
+        active.add(i);
+        showOcrProgress(progress, [...active].sort((a, b) => a - b));
+        const img = images[i];
+        try {
+          const canvas = await imageToCanvas(img.file);
+          // 文字だけを受け取る（位置などの細かい情報を作らせないと、結果をまとめる時間が大きく減る）
+          const { data } = await worker.recognize(canvas, {}, OCR_OUTPUT);
+          perImage[i] = {
+            no: i + 1, name: img.file.name,
+            conf: Math.round(data.confidence),
+            chars: data.text.replace(/\s+/g, "").length,
+            found: findFlyerItems(data.text),
+          };
+        } catch (err) {
+          perImage[i] = { no: i + 1, name: img.file.name, failed: true, conf: 0, chars: 0, found: [] };
+        }
+        progress[i] = 1;
+        active.delete(i);
+        slot.image = -1;
       }
-    }
+    };
+    await Promise.all(workers.map(run));
     ocrResult = buildOcrResult(perImage);
     renderOcrResult();
   } catch (err) {
     error.textContent = err.message;
   } finally {
-    if (worker) await worker.terminate();
+    await Promise.all(workers.map(({ worker }) => worker.terminate()));
     $("ocrProgress").hidden = true;
     $("ocrBtn").disabled = flyerImages.length === 0;
   }
