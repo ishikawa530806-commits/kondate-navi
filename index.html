@@ -52,7 +52,7 @@
         </div>
         <p class="hint">「考慮しない」にすると、旬に関係なくすべての季節の料理から選びます。</p>
       </div>
-      <p class="hint">入力した条件と特売の食材のチェックは、この端末に保存され、次に開いたときも使えます（特売の食材のチェックは、7日たつと消えます）。</p>
+      <p class="hint">入力した条件と特売の食材のチェックは、この端末に保存され、次に開いたときも使えます（特売の食材のチェックは、7日たつと消えます。リンクで受け取ったときは、特売の最終日が終わると消えます）。</p>
     </section>
 
     <!-- ② 特売の食材 -->
@@ -79,6 +79,9 @@
 
       <!-- 読み取り結果の確認（読み取り後に表示） -->
       <div id="ocrResult" class="ocr-result" hidden></div>
+
+      <!-- リンクで特売の食材を受け取ったときのお知らせ -->
+      <p id="linkNotice" class="link-notice" role="status" hidden></p>
 
       <details id="saleDetails" class="sale-details">
         <summary>特売の食材を手で選ぶ・直す</summary>

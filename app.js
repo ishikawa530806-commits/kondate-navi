@@ -31,6 +31,10 @@ const MAX_SAME_MAIN = 2;        // 同じ主な食材の料理は、5つのう�
 // 入力した条件をこの端末（ブラウザ）に保存して、次に開いたときも使う
 const STORAGE_KEY = "kondate-navi-conditions";
 const SALE_KEEP_DAYS = 7;       // 特売の食材のチェックは、この日数を過ぎたら戻さない（チラシの期間が終わるため）
+// 特売の食材をリンクで受け取る（例：?sale=pork,chicken&until=2026-12-20）。チラシを読んだ結果をスマホに渡すため
+const SALE_LINK_PARAM = "sale";   // チェックする特売の食材の id（カンマ区切り）
+const UNTIL_LINK_PARAM = "until"; // 特売の最終日（この日が終わるとチェックを戻さない）
+const UNTIL_MAX_DAYS = 31;        // 最終日はこの日数より先なら無視する（7日で消える通常の扱いにする）
 
 // チラシ画像の読み取り（文字認識）の設定
 const MAX_IMAGES = 5;             // アップロードできる画像の数
@@ -820,11 +824,14 @@ function readSaved() {
   }
 }
 
-function saveConditions() {
+// linkUntil：リンクで特売の食材を受け取ったときだけ渡す（特売の最終日の終わりの時刻。なければ null）。
+// 入力欄のイベントから呼ばれたときはイベントが渡されるので、数値か null のときだけ使う
+function saveConditions(linkUntil) {
+  const fromLink = typeof linkUntil === "number" || linkUntil === null;
   const sale = getCheckedSaleIds();
   const old = readSaved();
-  // 特売の食材のチェックが前回と同じなら、チェックした日時は前回のままにする
-  const sameSale = old && Array.isArray(old.sale) && old.sale.join() === sale.join();
+  // 特売の食材のチェックが前回と同じなら、チェックした日時と最終日は前回のままにする
+  const sameSale = !fromLink && old && Array.isArray(old.sale) && old.sale.join() === sale.join();
   const data = {
     people: $("people").value,
     budget: $("budget").value,
@@ -833,6 +840,8 @@ function saveConditions() {
     sale,
     saleSavedAt: sameSale && old.saleSavedAt ? old.saleSavedAt : Date.now(),
   };
+  const saleUntil = fromLink ? linkUntil : (sameSale ? old.saleUntil : null);
+  if (typeof saleUntil === "number") data.saleUntil = saleUntil;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch (err) {
@@ -856,13 +865,86 @@ function restoreConditions() {
   checkRadio("genre", saved.genre);
   checkRadio("seasonMode", saved.seasonMode);
 
+  // 特売の食材のチェック：リンクで受け取ったもの（最終日あり）は最終日が終わるまで、それ以外は7日未満のときだけ戻す
   const keepMs = SALE_KEEP_DAYS * 24 * 60 * 60 * 1000;
-  if (Array.isArray(saved.sale) && Date.now() - Number(saved.saleSavedAt) < keepMs) {
+  const saleValid = typeof saved.saleUntil === "number"
+    ? Date.now() <= saved.saleUntil
+    : Date.now() - Number(saved.saleSavedAt) < keepMs;
+  if (Array.isArray(saved.sale) && saleValid) {
     for (const cb of document.querySelectorAll('input[name="sale"]')) {
       cb.checked = saved.sale.includes(cb.value);
     }
     updateSaleCount();
   }
+}
+
+// ---------------------------------------------------------------------
+// リンクで特売の食材を受け取る（例：index.html?sale=pork,chicken&until=2026-12-20）
+// Claude Code などでチラシを読んだ結果を、リンクや QR コードでスマホに渡すために使う
+// ---------------------------------------------------------------------
+
+// 「2026-12-20」のような日付を、その日の終わり（23時59分59秒）の時刻にする。おかしな日付は null
+function parseUntil(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
+  if (!m) return null;
+  const end = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999);
+  if (end.getMonth() !== Number(m[2]) - 1 || end.getDate() !== Number(m[3])) return null; // 2月30日など
+  return end.getTime();
+}
+
+function readSaleLink() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has(SALE_LINK_PARAM)) return null;
+  const known = new Set(SALE_ITEMS.map((item) => item.id));
+  const ids = [...new Set(params.get(SALE_LINK_PARAM).split(",").map((s) => s.trim()))].filter((id) => known.has(id));
+  let until = parseUntil(params.get(UNTIL_LINK_PARAM));
+  // 遠すぎる最終日は信用せず、通常どおり7日で消える扱いにする
+  if (until !== null && until - Date.now() > UNTIL_MAX_DAYS * 24 * 60 * 60 * 1000) until = null;
+  return { ids, until };
+}
+
+// 最終日を「12月20日」のように表す（今年でなければ年も付ける）
+function formatUntil(time) {
+  const d = new Date(time);
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`;
+  return `${year}${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function showLinkNotice(text, warn) {
+  const notice = $("linkNotice");
+  notice.textContent = text;
+  notice.classList.toggle("warn", Boolean(warn));
+  notice.hidden = false;
+}
+
+function applySaleLink() {
+  const link = readSaleLink();
+  if (!link) return;
+  // 住所から取り除く（再読み込みやブックマークで、古い特売をもう一度反映しないように）
+  try {
+    history.replaceState(null, "", location.pathname + location.hash);
+  } catch (err) {
+    // 取り除けない環境でもそのまま続ける
+  }
+  if (link.until !== null && link.until < Date.now()) {
+    showLinkNotice(`リンクの特売は${formatUntil(link.until)}で終わっているため、反映しませんでした。`, true);
+    return;
+  }
+  if (!link.ids.length) {
+    showLinkNotice("リンクに、このアプリで使える特売の食材が入っていなかったため、反映しませんでした。", true);
+    return;
+  }
+  for (const cb of document.querySelectorAll('input[name="sale"]')) {
+    cb.checked = link.ids.includes(cb.value);
+  }
+  updateSaleCount();
+  saveConditions(link.until);
+  const names = SALE_ITEMS.filter((item) => link.ids.includes(item.id)).map((item) => item.label).join("、");
+  let untilText = "";
+  if (link.until !== null) {
+    untilText = `${formatUntil(link.until)}が終わると消えます。`;
+  }
+  showLinkNotice(`リンクから特売の食材を${link.ids.length}件チェックしました（${names}）。${untilText}「特売の食材を手で選ぶ・直す」で確認・変更できます。`);
 }
 
 // 条件の入力欄を変えたら保存する（数字は入力の途中でも保存する）
@@ -900,4 +982,5 @@ $("backBtn").addEventListener("click", () => {
 showToday();
 renderSaleList();
 restoreConditions();
+applySaleLink();
 renderImages();
