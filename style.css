@@ -18,9 +18,27 @@
   --warn-bg: #fff0c2; --warn-fg: #7a5200;
   --err-bg: #fbe1dd;  --error: #c0392b;
   --shadow: rgba(58, 51, 48, 0.12);
-  --washoku: linear-gradient(135deg, #f6e3c5, #e9c99a);
-  --chuka: linear-gradient(135deg, #fbd3c9, #f0a08c);
-  --yoshoku: linear-gradient(135deg, #d9ead3, #a9d1a0);
+  --washoku: #f6ead8;     /* イラストの背景（和食・中華・洋食） */
+  --chuka: #f9e1d9;
+  --yoshoku: #e3efdd;
+  /* 料理のイラストの色 */
+  --ill-line: #5b4033;    /* 輪郭の線 */
+  --ill-plate: #ffffff;   /* お皿・白いもの */
+  --ill-bowl: #d0643f;    /* 器（朱色） */
+  --ill-bowl2: #3f5f7f;   /* 器（藍色） */
+  --ill-rice: #fffaf0;    /* ご飯 */
+  --ill-brown: #c8843f;   /* 揚げ色・ルー・肉 */
+  --ill-dark: #8a5a3c;    /* 煮汁・ソース */
+  --ill-yellow: #f4c542;  /* 卵・チーズ */
+  --ill-green: #6aa84f;   /* 野菜 */
+  --ill-red: #e2553f;     /* トマト・ケチャップ */
+  --ill-orange: #f0913a;  /* にんじん */
+  --ill-soup: #f1c27d;    /* スープ */
+  --ill-noodle: #f6dc8c;  /* 麺・パン・皮 */
+  --ill-pan: #575c66;     /* フライパン */
+  --ill-pan2: #6f7580;
+  --ill-stick: #a0683f;   /* 箸 */
+  --ill-steam: rgba(91, 64, 51, 0.35); /* 湯気 */
 }
 
 /* 端末がダークモードのとき（明るい表示を明示的に選んだ場合を除く） */
@@ -34,9 +52,8 @@
     --warn-bg: #3b3019; --warn-fg: #f0c873;
     --err-bg: #43231f; --error: #f08a7d;
     --shadow: rgba(0, 0, 0, 0.45);
-    --washoku: linear-gradient(135deg, #5a4733, #42341f);
-    --chuka: linear-gradient(135deg, #5c3530, #44251f);
-    --yoshoku: linear-gradient(135deg, #34452f, #26361f);
+    --washoku: #4a3c2c; --chuka: #4b2f2a; --yoshoku: #2f3d2c;
+    --ill-plate: #ece4d8; --ill-rice: #efe7da; --ill-steam: rgba(255, 245, 235, 0.4);
     color-scheme: dark;
   }
 }
@@ -50,9 +67,8 @@
   --warn-bg: #3b3019; --warn-fg: #f0c873;
   --err-bg: #43231f; --error: #f08a7d;
   --shadow: rgba(0, 0, 0, 0.45);
-  --washoku: linear-gradient(135deg, #5a4733, #42341f);
-  --chuka: linear-gradient(135deg, #5c3530, #44251f);
-  --yoshoku: linear-gradient(135deg, #34452f, #26361f);
+  --washoku: #4a3c2c; --chuka: #4b2f2a; --yoshoku: #2f3d2c;
+  --ill-plate: #ece4d8; --ill-rice: #efe7da; --ill-steam: rgba(255, 245, 235, 0.4);
   color-scheme: dark;
 }
 
@@ -284,24 +300,50 @@ input[type="number"], input[type="text"] {
   overflow: hidden;
   cursor: pointer;
   transition: transform 0.15s, box-shadow 0.15s;
+  /* ボタンは中身を上下の中央に寄せるので、上から並べる（イラストの位置がずれないように） */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
 }
 .menu-card:hover { transform: translateY(-3px); box-shadow: 0 6px 16px var(--shadow); }
 .menu-card-body { padding: 10px 12px; }
 .menu-card-name { font-weight: bold; margin: 0 0 4px; }
 .menu-card-meta { font-size: 0.85rem; color: var(--muted); margin: 0; }
 
-/* 料理のイラスト（画像の代わり） */
+/* 料理のイラスト（料理の種類ごとの絵。app.js の DISH_ILLUSTRATIONS） */
 .dish-img {
   display: flex;
   align-items: center;
   justify-content: center;
   aspect-ratio: 4 / 3;
-  font-size: 3.5rem;
 }
-.dish-img.large { font-size: 6rem; border-radius: 12px; aspect-ratio: 16 / 7; margin: 12px 0; }
+.dish-img.large { border-radius: 12px; aspect-ratio: 16 / 7; max-height: 240px; margin: 12px 0; }
 .dish-img.washoku { background: var(--washoku); }
 .dish-img.chuka { background: var(--chuka); }
 .dish-img.yoshoku { background: var(--yoshoku); }
+.dish-svg { width: 82%; height: 82%; }
+.dish-svg * { stroke-linecap: round; stroke-linejoin: round; }
+.dish-svg .i-o { stroke: var(--ill-line); stroke-width: 2.5; }
+.dish-svg .i-l { fill: none; stroke: var(--ill-line); stroke-width: 2.5; }
+.dish-svg .i-steam { fill: none; stroke: var(--ill-steam); stroke-width: 3; }
+.dish-svg .i-stick { fill: none; stroke: var(--ill-stick); stroke-width: 4; }
+.dish-svg .i-noodle-l { fill: none; stroke: var(--ill-noodle); stroke-width: 4.5; }
+.dish-svg .i-red-l { fill: none; stroke: var(--ill-red); stroke-width: 4; }
+.dish-svg .i-plate { fill: var(--ill-plate); }
+.dish-svg .i-bowl { fill: var(--ill-bowl); }
+.dish-svg .i-bowl2 { fill: var(--ill-bowl2); }
+.dish-svg .i-rice { fill: var(--ill-rice); }
+.dish-svg .i-brown { fill: var(--ill-brown); }
+.dish-svg .i-dark { fill: var(--ill-dark); }
+.dish-svg .i-yellow { fill: var(--ill-yellow); }
+.dish-svg .i-green { fill: var(--ill-green); }
+.dish-svg .i-red { fill: var(--ill-red); }
+.dish-svg .i-orange { fill: var(--ill-orange); }
+.dish-svg .i-soup { fill: var(--ill-soup); }
+.dish-svg .i-noodle { fill: var(--ill-noodle); }
+.dish-svg .i-pan { fill: var(--ill-pan); }
+.dish-svg .i-pan2 { fill: var(--ill-pan2); }
 
 /* おすすめの理由 */
 .reasons {
