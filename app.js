@@ -730,6 +730,19 @@ function formatAmount(amount, unit, factor) {
   return PREFIX_UNITS.includes(unit) ? unit + text : text + unit;
 }
 
+// 作り方は、人気のレシピサイト（クックパッド）で料理名を検索したページを案内する
+const RECIPE_SITE_NAME = "クックパッド";
+const RECIPE_SITE_SEARCH_URL = "https://cookpad.com/jp/search/";
+
+// 検索に使う言葉：料理名から「（薬味たっぷり）」のような補足を除く（補足があると検索で見つかりにくいため）
+function recipeSearchWord(name) {
+  return name.replace(/（[^）]*）/g, "").trim() || name;
+}
+
+function recipeSiteUrl(name) {
+  return RECIPE_SITE_SEARCH_URL + encodeURIComponent(recipeSearchWord(name));
+}
+
 function showRecipe(index) {
   const { recipe: r, overBudget, reasons, saleUsed } = currentPicks[index];
   const { people, season } = lastConditions;
@@ -743,7 +756,6 @@ function showRecipe(index) {
       return `<li><span>${escapeHtml(name)}${mark}</span><span>${escapeHtml(formatAmount(amount, unit, factor))}</span></li>`;
     })
     .join("");
-  const steps = r.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
   const reasonItems = reasons
     .map((x) => `<li><span aria-hidden="true">${escapeHtml(x.icon)}</span> ${escapeHtml(x.long)}</li>`)
     .join("");
@@ -769,7 +781,9 @@ function showRecipe(index) {
       </div>
       <div>
         <h3>作り方</h3>
-        <ol class="steps">${steps}</ol>
+        <p>作り方は、人気のレシピサイト「${RECIPE_SITE_NAME}」で探せます。</p>
+        <a class="btn btn-primary btn-link" href="${escapeHtml(recipeSiteUrl(r.name))}" target="_blank" rel="noopener noreferrer">${RECIPE_SITE_NAME}で「${escapeHtml(recipeSearchWord(r.name))}」の作り方を見る<span aria-hidden="true"> ↗</span></a>
+        <p class="link-note">外部のサイトが新しいタブで開きます（インターネット接続が必要です）。サイトに送られるのは料理名だけです。サイトのレシピは材料や分量がこの画面と異なることがあります。</p>
       </div>
     </div>`;
 

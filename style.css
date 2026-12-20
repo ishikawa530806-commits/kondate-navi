@@ -346,8 +346,9 @@ input[type="number"], input[type="text"] {
   padding: 4px 0;
   border-bottom: 1px dotted var(--border);
 }
-.steps { padding-left: 1.4em; margin: 0; }
-.steps li { margin-bottom: 10px; }
+/* 作り方のリンク（レシピサイトを開く）。ボタンと同じ見た目にする */
+.btn-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; text-align: center; padding: 10px 18px; }
+.link-note { color: var(--muted); font-size: 0.9rem; margin: 10px 0 0; }
 
 @media (max-width: 640px) {
   .recipe-cols { grid-template-columns: 1fr; }
@@ -357,6 +358,7 @@ input[type="number"], input[type="text"] {
   .site-header h1 { font-size: 1.6rem; }
   /* 指で押しやすい大きさにする */
   .btn { min-height: 44px; }
+  .btn-link { display: flex; width: 100%; }
   .chip { min-height: 40px; }
   .chip input { width: 18px; height: 18px; }
   .menu-grid { grid-template-columns: repeat(2, 1fr); }
