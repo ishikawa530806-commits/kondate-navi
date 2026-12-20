@@ -140,6 +140,8 @@ input[type="number"], input[type="text"] {
 .btn-primary:hover { background: var(--accent-dark); }
 .btn-large { display: block; width: 100%; padding: 14px; font-size: 1.1rem; font-weight: bold; }
 .btn-small { padding: 4px 12px; font-size: 0.9rem; }
+.reset-row { margin-top: 12px; }
+.reset-row .status { margin-top: 6px; }
 
 .status { color: var(--muted); margin: 8px 0 0; }
 .status.error { color: var(--error); }

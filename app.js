@@ -874,6 +874,7 @@ $("clearSale").addEventListener("click", () => {
   updateSaleCount();
   saveConditions();
 });
+$("resetSaved").addEventListener("click", resetSaved);
 $("menuDay").addEventListener("change", () => { applyMenuDay(); saveConditions(); });
 $("makeTilesBtn").addEventListener("click", makeShareTiles);
 $("shareTilesBtn").addEventListener("click", shareTiles);
@@ -896,6 +897,7 @@ function readSaved() {
 // linkUntil：リンクで特売の食材を受け取ったときだけ渡す（特売の最終日の終わりの時刻。なければ null）。
 // 入力欄のイベントから呼ばれたときはイベントが渡されるので、数値か null のときだけ使う
 function saveConditions(linkUntil) {
+  $("resetStatus").textContent = ""; // 条件を変えたら「消しました」のお知らせは消す
   const fromLink = typeof linkUntil === "number" || linkUntil === null;
   const sale = getCheckedSaleIds();
   const old = readSaved();
@@ -920,6 +922,26 @@ function saveConditions(linkUntil) {
   } catch (err) {
     // 保存できない設定のブラウザでは保存しない（アプリはそのまま使える）
   }
+}
+
+// 保存した条件を消し、入力欄を最初の状態（index.html の初期値）に戻す
+function resetSaved() {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (err) {
+    // 保存できない設定のブラウザでは、消すものもない
+  }
+  $("people").value = $("people").defaultValue;
+  $("budget").value = $("budget").defaultValue;
+  for (const radio of document.querySelectorAll('input[name="genre"], input[name="seasonMode"]')) {
+    radio.checked = radio.defaultChecked;
+  }
+  document.querySelectorAll('input[name="sale"]').forEach((c) => { c.checked = false; });
+  salePeriods = null; // 期間つきの特売もやめる
+  renderFlyerPlan();
+  updateSaleCount();
+  $("linkNotice").hidden = true;
+  $("resetStatus").textContent = "保存した条件を消し、入力欄を最初の状態に戻しました。";
 }
 
 // 保存された値が選択肢にあるときだけ、そのラジオボタンを選ぶ
