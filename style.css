@@ -259,6 +259,50 @@ input[type="number"], input[type="text"] {
 .sale-list .chip { padding: 4px 12px; font-size: 0.92rem; }
 .sale-list small { color: var(--muted); }
 
+/* Claude アプリでチラシを読んでもらう手順 */
+.guide-steps { margin: 0; padding-left: 1.4em; }
+.guide-steps > li { margin-bottom: 16px; }
+.guide-steps p { margin: 0 0 6px; }
+.guide-title { font-weight: bold; }
+.guide-note { color: var(--muted); font-size: 0.92rem; }
+.guide-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
+.guide-buttons .btn { min-height: 44px; }
+.guide-text {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 16px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  resize: vertical;
+}
+.tile-links { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.guide-text[hidden], .tile-links[hidden] { display: none; }
+.tile-links img { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+
+/* 品ごとの期間つきの特売：献立を作る日 */
+.flyer-plan { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--tint-soft); }
+.flyer-plan > label { display: block; font-weight: bold; margin-bottom: 6px; }
+.flyer-plan select {
+  font: inherit;
+  font-size: 16px;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.flyer-plan-text { margin: 8px 0 0; }
+.flyer-schedule { margin-top: 8px; }
+.flyer-schedule summary { cursor: pointer; color: var(--muted); min-height: 32px; padding: 4px 0; }
+.flyer-schedule ul { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.9rem; }
+
 /* ===== 提案結果 ===== */
 .summary { color: var(--muted); margin-top: -8px; }
 

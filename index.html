@@ -52,13 +52,13 @@
         </div>
         <p class="hint">「考慮しない」にすると、旬に関係なくすべての季節の料理から選びます。</p>
       </div>
-      <p class="hint">入力した条件と特売の食材のチェックは、この端末に保存され、次に開いたときも使えます（特売の食材のチェックは、7日たつと消えます。リンクで受け取ったときは、特売の最終日が終わると消えます）。</p>
+      <p class="hint">入力した条件と特売の食材のチェックは、この端末に保存され、次に開いたときも使えます（特売の食材のチェックは、7日たつと消えます。リンクで受け取ったときは、特売の期間が終わると消えます）。</p>
     </section>
 
     <!-- ② 特売の食材 -->
     <section class="card">
       <h2>② チラシから特売の食材を読み取る（任意）</h2>
-      <p class="hint">チラシの画像を選ぶか撮影して「読み取る」を押してください。見つかった特売の食材を使う献立を優先して提案します。</p>
+      <p class="hint">チラシの画像を選ぶか撮影して「読み取る」を押してください。見つかった特売の食材を使う献立を優先して提案します。下の「Claude アプリでチラシを読んでもらう」を使うと、より正確に、品ごとの期間まで読み取れます。</p>
 
       <div class="upload-buttons">
         <input type="file" id="imageInput" accept="image/*" multiple class="visually-hidden">
@@ -80,8 +80,58 @@
       <!-- 読み取り結果の確認（読み取り後に表示） -->
       <div id="ocrResult" class="ocr-result" hidden></div>
 
+      <!-- Claude アプリでチラシを読んでもらう手順（画像を分けて共有 → 依頼文 → 答えのリンク） -->
+      <details id="claudeGuide" class="sale-details claude-guide">
+        <summary>Claude アプリでチラシを読んでもらう（品ごとの期間も読めます）</summary>
+        <ol class="guide-steps">
+          <li>
+            <p class="guide-title">チラシの画像を用意する</p>
+            <p class="guide-note">チラシのページで画像を長押しして保存し、上の「画像を選ぶ」で選んでください。保存できないときは、チラシを拡大してスクリーンショットを撮ります。</p>
+          </li>
+          <li>
+            <p class="guide-title">画像を Claude アプリに共有する</p>
+            <p class="guide-note">細かい文字が読めるよう、画像を何枚かに分けてから共有します。</p>
+            <div class="guide-buttons">
+              <button type="button" id="makeTilesBtn" class="btn" disabled>画像を分ける</button>
+              <button type="button" id="shareTilesBtn" class="btn btn-primary" hidden>Claude アプリに共有する</button>
+            </div>
+            <p id="tileStatus" class="status" aria-live="polite"></p>
+            <ul id="tileLinks" class="tile-links" hidden></ul>
+          </li>
+          <li>
+            <p class="guide-title">依頼文を貼り付けて送る</p>
+            <p class="guide-note">今日の日付と、読み取る食材・答えの形が入った文です。Claude アプリで画像と一緒に送ってください。</p>
+            <div class="guide-buttons">
+              <button type="button" id="copyPromptBtn" class="btn">依頼文をコピーする</button>
+            </div>
+            <p id="copyStatus" class="status" aria-live="polite"></p>
+            <textarea id="promptText" class="guide-text" rows="6" readonly hidden aria-label="Claude に送る依頼文"></textarea>
+          </li>
+          <li>
+            <p class="guide-title">Claude の答えのリンクを開く</p>
+            <p class="guide-note">答えのリンクを押すと、特売の食材が期間つきでチェックされた状態で開きます。リンクが Claude アプリの中で開いたときは、答えをコピーして下の欄に貼り付けてください（いつものブラウザに保存されます）。</p>
+            <textarea id="answerInput" class="guide-text" rows="3" placeholder="Claude の答えをここに貼り付け" aria-label="Claude の答え"></textarea>
+            <div class="guide-buttons">
+              <button type="button" id="applyAnswerBtn" class="btn btn-primary">貼り付けた答えを反映する</button>
+            </div>
+            <p id="answerError" class="status error" aria-live="polite"></p>
+          </li>
+        </ol>
+      </details>
+
       <!-- リンクで特売の食材を受け取ったときのお知らせ -->
       <p id="linkNotice" class="link-notice" role="status" hidden></p>
+
+      <!-- 品ごとの期間つきで特売を受け取ったときだけ表示する -->
+      <div id="flyerPlan" class="flyer-plan" hidden>
+        <label for="menuDay">献立を作る日</label>
+        <select id="menuDay"></select>
+        <p id="flyerPlanText" class="flyer-plan-text"></p>
+        <details class="flyer-schedule">
+          <summary>品ごとの特売の期間を見る</summary>
+          <ul id="flyerSchedule"></ul>
+        </details>
+      </div>
 
       <details id="saleDetails" class="sale-details">
         <summary>特売の食材を手で選ぶ・直す</summary>
@@ -121,7 +171,7 @@
 
   <footer class="site-footer">
     金額は目安です。実際の価格や特売価格は店頭・チラシでご確認ください。<br>
-    チラシの画像は端末の中だけで読み取り、外部には送りません。
+    「読み取る」では、チラシの画像を端末の中だけで読み取り、外部には送りません（Claude アプリに共有したときだけ、利用者が選んだ画像が Claude に送られます）。
   </footer>
 
   <script src="recipes.js"></script>

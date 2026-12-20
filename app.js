@@ -35,6 +35,15 @@ const SALE_KEEP_DAYS = 7;       // 特売の食材のチェックは、この日
 const SALE_LINK_PARAM = "sale";   // チェックする特売の食材の id（カンマ区切り）
 const UNTIL_LINK_PARAM = "until"; // 特売の最終日（この日が終わるとチェックを戻さない）
 const UNTIL_MAX_DAYS = 31;        // 最終日はこの日数より先なら無視する（7日で消える通常の扱いにする）
+// 品ごとの期間つきでも受け取れる（例：?sale=pork:2026-12-16~2026-12-18,chicken:2026-12-17）。
+// そのときは「献立を作る日」を選べるようにし、その日に特売の品だけで提案する
+const MENU_DAY_MAX = 7;           // 「献立を作る日」は今日からこの日数の中で選べる
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Claude アプリでチラシを読んでもらうときの設定（画像を分けて共有し、依頼文をコピーする）
+const SHARE_MAX_FILES = 20;       // 共有する画像の数の上限（Claude アプリで1回に添付できる数に収める）
+const TILE_MIN_SIZE = 1600;       // 縦も横もこれ以下の小さな画像は分けない
+const TILE_OVERLAP = 0.04;        // 分けた境目で文字が切れないよう、となりの画像と重ねる割合
 
 // チラシ画像の読み取り（文字認識）の設定
 const MAX_IMAGES = 5;             // アップロードできる画像の数
@@ -61,6 +70,9 @@ let nextImageId = 1;
 let ocrResult = null;    // まだ反映していない読み取り結果（反映・破棄すると null に戻す）
 let shownIds = [];       // 「ほかの献立を見る」で、これまでに出した料理の id（同じ料理を続けて出さないため）
 let pendingReshuffle = false; // 提案前の確認を出したとき、押されたのが「ほかの献立を見る」だったか
+let salePeriods = null;  // 品ごとの期間つきの特売 { 食材の id: [[始めの時刻, 終わりの時刻], ...] }。なければ null
+let shareFiles = [];     // Claude アプリに共有するため、チラシの画像を分けたもの（File）
+let tileUrls = [];       // 分けた画像を表示・保存するための URL（作り直すときに解放する）
 
 // ---------------------------------------------------------------------
 // 季節：今日の日付から判定する（3〜5月:春、6〜8月:夏、9〜11月:秋、12〜2月:冬）
@@ -140,6 +152,8 @@ function renderImages() {
   const full = flyerImages.length >= MAX_IMAGES;
   $("imageCount").textContent = `チラシの画像：${flyerImages.length} / ${MAX_IMAGES}枚`;
   $("ocrBtn").disabled = flyerImages.length === 0;
+  $("makeTilesBtn").disabled = flyerImages.length === 0;
+  clearShareFiles(); // 画像が変わったら、前に分けた画像は使わない
   $("imageInput").disabled = full;
   $("cameraInput").disabled = full;
   document.querySelectorAll(".upload-btn").forEach((b) => b.classList.toggle("disabled", full));
@@ -408,6 +422,7 @@ function applyOcrResult() {
     const cb = document.querySelector(`input[name="sale"][value="${id}"]`);
     if (cb) cb.checked = true;
   }
+  syncPeriodsFromChecks();
   updateSaleCount();
   saveConditions();
   ocrResult = null;
@@ -642,7 +657,9 @@ function readConditions() {
   if (!(budget >= 100)) {
     throw new Error("食材の合計金額は 100円以上で入力してください。");
   }
-  return { people, budget, genre, season: getSeason(new Date()), useSeason, saleIds: getCheckedSaleIds() };
+  // 季節は「献立を作る日」（期間つきの特売がないときは今日）から決める
+  const menuDay = menuDayStart();
+  return { people, budget, genre, season: getSeason(new Date(menuDay)), useSeason, saleIds: getCheckedSaleIds(), menuDay };
 }
 
 // reshuffle が true（「ほかの献立を見る」）なら、これまでに出した料理をなるべく避ける
@@ -660,7 +677,7 @@ function suggest(reshuffle = false) {
 }
 
 function showSuggestions() {
-  const { people, budget, genre, season, useSeason, saleIds } = lastConditions;
+  const { people, budget, genre, season, useSeason, saleIds, menuDay } = lastConditions;
   currentPicks = pickRecipes(lastConditions, shownIds);
   // まだ出していない料理だけでは足りず、前に出した料理が入ったら、記録をここからやり直す
   const pickedIds = currentPicks.map((p) => p.recipe.id);
@@ -670,8 +687,10 @@ function showSuggestions() {
   const genreText = genre === "omakase" ? "おまかせ" : GENRE_NAMES[genre];
   const saleText = saleIds.length ? `・特売の食材${saleIds.length}件` : "";
   const seasonText = useSeason ? SEASON_NAMES[season] : `${SEASON_NAMES[season]}（旬は考慮しない）`;
+  // 今日以外の日を選んだときは、その日の献立であることを書く
+  const dayText = menuDay !== startOfDay(Date.now()) ? `${formatDay(menuDay)}の献立：` : "";
   $("resultSummary").textContent =
-    `${seasonText}・${people}人分・予算${budget.toLocaleString()}円・${genreText}${saleText} の条件で選びました。料理を選ぶと作り方が見られます。`;
+    `${dayText}${seasonText}・${people}人分・予算${budget.toLocaleString()}円・${genreText}${saleText} の条件で選びました。料理を選ぶと作り方が見られます。`;
 
   const grid = $("menuGrid");
   grid.innerHTML = "";
@@ -804,12 +823,19 @@ for (const id of ["imageInput", "cameraInput"]) {
   });
 }
 $("ocrBtn").addEventListener("click", readFlyers);
-$("saleList").addEventListener("change", () => { updateSaleCount(); saveConditions(); });
+$("saleList").addEventListener("change", () => { syncPeriodsFromChecks(); updateSaleCount(); saveConditions(); });
 $("clearSale").addEventListener("click", () => {
   document.querySelectorAll('input[name="sale"]').forEach((c) => { c.checked = false; });
+  salePeriods = null; // 期間つきの特売もやめる
+  renderFlyerPlan();
   updateSaleCount();
   saveConditions();
 });
+$("menuDay").addEventListener("change", () => { applyMenuDay(); saveConditions(); });
+$("makeTilesBtn").addEventListener("click", makeShareTiles);
+$("shareTilesBtn").addEventListener("click", shareTiles);
+$("copyPromptBtn").addEventListener("click", copyPrompt);
+$("applyAnswerBtn").addEventListener("click", applyPastedAnswer);
 
 // ---------------------------------------------------------------------
 // 入力した条件の保存と復元（この端末のブラウザの中だけに保存し、外部には送らない）
@@ -840,8 +866,12 @@ function saveConditions(linkUntil) {
     sale,
     saleSavedAt: sameSale && old.saleSavedAt ? old.saleSavedAt : Date.now(),
   };
-  const saleUntil = fromLink ? linkUntil : (sameSale ? old.saleUntil : null);
-  if (typeof saleUntil === "number") data.saleUntil = saleUntil;
+  if (salePeriods) {
+    data.salePeriods = salePeriods; // 品ごとの期間つき（このときは最終日 saleUntil を使わない）
+  } else {
+    const saleUntil = fromLink ? linkUntil : (sameSale ? old.saleUntil : null);
+    if (typeof saleUntil === "number") data.saleUntil = saleUntil;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch (err) {
@@ -865,6 +895,14 @@ function restoreConditions() {
   checkRadio("genre", saved.genre);
   checkRadio("seasonMode", saved.seasonMode);
 
+  // 品ごとの期間つきの特売：終わっていない期間だけを戻し、今日に特売の食材をチェックする。
+  // すべて終わっていたら、特売の食材は戻さない
+  if (saved.salePeriods) {
+    salePeriods = cleanPeriods(saved.salePeriods);
+    if (salePeriods) renderFlyerPlan(startOfDay(Date.now()));
+    return;
+  }
+
   // 特売の食材のチェック：リンクで受け取ったもの（最終日あり）は最終日が終わるまで、それ以外は7日未満のときだけ戻す
   const keepMs = SALE_KEEP_DAYS * 24 * 60 * 60 * 1000;
   const saleValid = typeof saved.saleUntil === "number"
@@ -879,28 +917,90 @@ function restoreConditions() {
 }
 
 // ---------------------------------------------------------------------
-// リンクで特売の食材を受け取る（例：index.html?sale=pork,chicken&until=2026-12-20）
-// Claude Code などでチラシを読んだ結果を、リンクや QR コードでスマホに渡すために使う
+// リンクで特売の食材を受け取る
+//   期間なし：index.html?sale=pork,chicken&until=2026-12-20（until の日が終わると消える）
+//   品ごとの期間つき：index.html?sale=pork:2026-12-16~2026-12-18,chicken:2026-12-17
+// Claude などでチラシを読んだ結果を、リンクや QR コード、答えの貼り付けでスマホに渡すために使う
 // ---------------------------------------------------------------------
 
-// 「2026-12-20」のような日付を、その日の終わり（23時59分59秒）の時刻にする。おかしな日付は null
-function parseUntil(text) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
-  if (!m) return null;
-  const end = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999);
-  if (end.getMonth() !== Number(m[2]) - 1 || end.getDate() !== Number(m[3])) return null; // 2月30日など
-  return end.getTime();
+// その日の始め（0時）・終わり（23時59分59秒）の時刻
+function startOfDay(time) {
+  const d = new Date(time);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+function endOfDay(time) {
+  const d = new Date(time);
+  d.setHours(23, 59, 59, 999);
+  return d.getTime();
 }
 
-function readSaleLink() {
-  const params = new URLSearchParams(location.search);
+// 「2026-12-20」のような日付を、その日の始めの時刻にする。おかしな日付は null
+function parseDay(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((text || "").trim());
+  if (!m) return null;
+  const day = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (day.getMonth() !== Number(m[2]) - 1 || day.getDate() !== Number(m[3])) return null; // 2月30日など
+  return day.getTime();
+}
+
+// 「2026-12-20」のような日付を、その日の終わりの時刻にする。おかしな日付は null
+function parseUntil(text) {
+  const day = parseDay(text);
+  return day === null ? null : endOfDay(day);
+}
+
+// リンクの中身を読む。期間つきの品が1つでもあれば ranges（[id, 始め, 終わり] の一覧）を返す
+function readSaleLink(params) {
   if (!params.has(SALE_LINK_PARAM)) return null;
   const known = new Set(SALE_ITEMS.map((item) => item.id));
-  const ids = [...new Set(params.get(SALE_LINK_PARAM).split(",").map((s) => s.trim()))].filter((id) => known.has(id));
+  const maxTime = Date.now() + UNTIL_MAX_DAYS * DAY_MS;
   let until = parseUntil(params.get(UNTIL_LINK_PARAM));
   // 遠すぎる最終日は信用せず、通常どおり7日で消える扱いにする
-  if (until !== null && until - Date.now() > UNTIL_MAX_DAYS * 24 * 60 * 60 * 1000) until = null;
-  return { ids, until };
+  if (until !== null && until > maxTime) until = null;
+
+  const plain = [];  // 期間の書いていない品
+  const ranges = []; // 期間つきの品
+  let hasPeriod = false;
+  for (const token of params.get(SALE_LINK_PARAM).split(",")) {
+    const [idText, periodText] = token.split(":");
+    const id = idText.trim();
+    if (!known.has(id)) continue;
+    if (periodText === undefined) {
+      plain.push(id);
+      continue;
+    }
+    hasPeriod = true;
+    const [fromText, toText] = periodText.split(/[~～〜]/);
+    const from = parseDay(fromText);
+    const to = parseDay(toText === undefined ? fromText : toText);
+    // おかしな日付・逆さまの期間・遠すぎる先の品は使わない
+    if (from === null || to === null || to < from || from > maxTime) continue;
+    ranges.push([id, from, Math.min(endOfDay(to), maxTime)]);
+  }
+
+  if (hasPeriod && ranges.length) {
+    // 期間の書いていない品は、今日から最終日（なければいちばん遅い期間の終わり）までにする
+    const end = until !== null ? until : Math.max(...ranges.map((r) => r[2]));
+    for (const id of plain) ranges.push([id, startOfDay(Date.now()), end]);
+    return { ids: [...new Set(ranges.map((r) => r[0]))], until: null, ranges };
+  }
+  return { ids: [...new Set(plain)], until, ranges: null };
+}
+
+// 保存してあった期間つきの特売を確かめる（おかしな値と、終わった期間は捨てる）。何も残らなければ null
+function cleanPeriods(value) {
+  if (!value || typeof value !== "object") return null;
+  const known = new Set(SALE_ITEMS.map((item) => item.id));
+  const now = Date.now();
+  const result = {};
+  for (const [id, list] of Object.entries(value)) {
+    if (!known.has(id) || !Array.isArray(list)) continue;
+    const ok = list.filter((r) => Array.isArray(r) && r.length === 2 &&
+      Number.isFinite(r[0]) && Number.isFinite(r[1]) && r[0] <= r[1] && r[1] >= now);
+    if (ok.length) result[id] = ok.map((r) => [r[0], r[1]]);
+  }
+  return Object.keys(result).length ? result : null;
 }
 
 // 最終日を「12月20日」のように表す（今年でなければ年も付ける）
@@ -910,6 +1010,17 @@ function formatUntil(time) {
   return `${year}${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+// 日付を「12月20日（日）」のように表す
+function formatDay(time) {
+  return `${formatUntil(time)}（${WEEKDAYS[new Date(time).getDay()]}）`;
+}
+
+// 期間を「12月16日〜12月18日」「12月17日」のように表す
+function formatPeriod([from, to]) {
+  return startOfDay(from) === startOfDay(to) ? formatUntil(from) : `${formatUntil(from)}〜${formatUntil(to)}`;
+}
+
 function showLinkNotice(text, warn) {
   const notice = $("linkNotice");
   notice.textContent = text;
@@ -917,23 +1028,136 @@ function showLinkNotice(text, warn) {
   notice.hidden = false;
 }
 
-function applySaleLink() {
-  const link = readSaleLink();
-  if (!link) return;
-  // 住所から取り除く（再読み込みやブックマークで、古い特売をもう一度反映しないように）
-  try {
-    history.replaceState(null, "", location.pathname + location.hash);
-  } catch (err) {
-    // 取り除けない環境でもそのまま続ける
-  }
-  if (link.until !== null && link.until < Date.now()) {
-    showLinkNotice(`リンクの特売は${formatUntil(link.until)}で終わっているため、反映しませんでした。`, true);
+// その食材が、その日（始めの時刻）に特売か
+function isOnSale(id, day) {
+  const end = endOfDay(day);
+  return (salePeriods && salePeriods[id] || []).some(([from, to]) => from <= end && to >= day);
+}
+
+// いちばん遅い期間の終わり
+function lastPeriodEnd() {
+  return Math.max(...Object.values(salePeriods).flat().map((r) => r[1]));
+}
+
+// 「献立を作る日」の始めの時刻（期間つきの特売がないときは今日）
+function menuDayStart() {
+  const value = Number($("menuDay").value);
+  return salePeriods && value ? value : startOfDay(Date.now());
+}
+
+// 「献立を作る日」の選択肢を作り、選んだ日に特売の食材をチェックする。期間つきの特売がなければ隠す
+function renderFlyerPlan(selectedDay) {
+  const select = $("menuDay");
+  const keep = selectedDay === undefined ? Number(select.value) : selectedDay;
+  select.innerHTML = "";
+  if (!salePeriods) {
+    $("flyerPlan").hidden = true;
     return;
+  }
+  const now = new Date();
+  const lastEnd = lastPeriodEnd();
+  for (let i = 0; i < MENU_DAY_MAX; i++) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i).getTime();
+    if (day > lastEnd) break;
+    const option = document.createElement("option");
+    option.value = String(day);
+    option.textContent = formatDay(day) + (i === 0 ? "・今日" : i === 1 ? "・明日" : "");
+    select.append(option);
+  }
+  if ([...select.options].some((o) => Number(o.value) === keep)) select.value = String(keep);
+  $("flyerPlan").hidden = false;
+  applyMenuDay();
+}
+
+// 選んだ日に特売の食材だけをチェックし、その日の特売と品ごとの期間を表示する
+function applyMenuDay() {
+  if (!salePeriods) return;
+  const day = menuDayStart();
+  for (const cb of document.querySelectorAll('input[name="sale"]')) {
+    cb.checked = isOnSale(cb.value, day);
+  }
+  updateSaleCount();
+  updateFlyerPlanText();
+}
+
+function updateFlyerPlanText() {
+  if (!salePeriods) return;
+  const day = menuDayStart();
+  const labels = SALE_ITEMS.filter((item) => isOnSale(item.id, day)).map((item) => item.label);
+  $("flyerPlanText").textContent = labels.length
+    ? `この日の特売の食材：${labels.join("、")}（${labels.length}件）`
+    : "この日に特売の食材はありません。ほかの日を選ぶか、「特売の食材を手で選ぶ・直す」で選んでください。";
+  const list = $("flyerSchedule");
+  list.innerHTML = "";
+  for (const item of SALE_ITEMS.filter((x) => salePeriods[x.id])) {
+    const li = document.createElement("li");
+    li.textContent = `${item.label}：${salePeriods[item.id].map(formatPeriod).join("、")}`;
+    list.append(li);
+  }
+}
+
+// 期間つきの特売があるとき、利用者がチェックを変えたら期間にも反映する。
+// 外した食材はすべての日で使わない。付けた食材は、選んだ日からいちばん遅い期間の終わりまで使う
+function syncPeriodsFromChecks() {
+  if (!salePeriods) return;
+  const day = menuDayStart();
+  const end = Math.max(lastPeriodEnd(), endOfDay(day));
+  for (const cb of document.querySelectorAll('input[name="sale"]')) {
+    const on = isOnSale(cb.value, day);
+    if (cb.checked && !on) salePeriods[cb.value] = [...(salePeriods[cb.value] || []), [day, end]];
+    if (!cb.checked && on) delete salePeriods[cb.value];
+  }
+  if (!Object.keys(salePeriods).length) {
+    salePeriods = null;
+    renderFlyerPlan();
+  } else {
+    updateFlyerPlanText();
+  }
+}
+
+// リンク（または貼り付けた答え）の特売の食材を反映する。source は「リンク」などお知らせに使う言葉
+function applySaleLink(params = new URLSearchParams(location.search), source = "リンク") {
+  const link = readSaleLink(params);
+  if (!link) return false;
+  if (source === "リンク") {
+    // 住所から取り除く（再読み込みやブックマークで、古い特売をもう一度反映しないように）
+    try {
+      history.replaceState(null, "", location.pathname + location.hash);
+    } catch (err) {
+      // 取り除けない環境でもそのまま続ける
+    }
+  }
+
+  if (link.ranges) {
+    const now = Date.now();
+    const live = link.ranges.filter((r) => r[2] >= now);
+    if (!live.length) {
+      const last = Math.max(...link.ranges.map((r) => r[2]));
+      showLinkNotice(`${source}の特売は${formatUntil(last)}で終わっているため、反映しませんでした。`, true);
+      return true;
+    }
+    salePeriods = {};
+    for (const [id, from, to] of live) salePeriods[id] = [...(salePeriods[id] || []), [from, to]];
+    renderFlyerPlan(startOfDay(now));
+    saveConditions(null);
+    const today = SALE_ITEMS.filter((item) => isOnSale(item.id, startOfDay(now))).map((item) => item.label);
+    const todayText = today.length
+      ? `今日の特売は${today.length}件（${today.join("、")}）です。`
+      : "今日の特売はありません。";
+    showLinkNotice(`${source}から、チラシの特売の食材を品ごとの期間つきで受け取りました（${Object.keys(salePeriods).length}品目）。${todayText}「献立を作る日」を変えると、その日の特売で提案します。期間が終わった品は自動で外れます。`);
+    return true;
+  }
+
+  if (link.until !== null && link.until < Date.now()) {
+    showLinkNotice(`${source}の特売は${formatUntil(link.until)}で終わっているため、反映しませんでした。`, true);
+    return true;
   }
   if (!link.ids.length) {
-    showLinkNotice("リンクに、このアプリで使える特売の食材が入っていなかったため、反映しませんでした。", true);
-    return;
+    showLinkNotice(`${source}に、このアプリで使える特売の食材が入っていなかったため、反映しませんでした。`, true);
+    return true;
   }
+  salePeriods = null;
+  renderFlyerPlan();
   for (const cb of document.querySelectorAll('input[name="sale"]')) {
     cb.checked = link.ids.includes(cb.value);
   }
@@ -944,7 +1168,190 @@ function applySaleLink() {
   if (link.until !== null) {
     untilText = `${formatUntil(link.until)}が終わると消えます。`;
   }
-  showLinkNotice(`リンクから特売の食材を${link.ids.length}件チェックしました（${names}）。${untilText}「特売の食材を手で選ぶ・直す」で確認・変更できます。`);
+  showLinkNotice(`${source}から特売の食材を${link.ids.length}件チェックしました（${names}）。${untilText}「特売の食材を手で選ぶ・直す」で確認・変更できます。`);
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// Claude アプリでチラシを読んでもらう（画像を分けて共有 → 依頼文をコピー → 答えのリンクを開く・貼り付ける）
+// 画像は利用者が共有したときだけ Claude アプリに送られる（このアプリが自分で送ることはない）
+// ---------------------------------------------------------------------
+
+function clearShareFiles() {
+  for (const url of tileUrls) URL.revokeObjectURL(url);
+  tileUrls = [];
+  shareFiles = [];
+  $("shareTilesBtn").hidden = true;
+  $("tileLinks").hidden = true;
+  $("tileLinks").innerHTML = "";
+  $("tileStatus").textContent = "";
+  $("tileStatus").classList.remove("error");
+}
+
+function canvasToBlob(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("encode"))), "image/jpeg", 0.9);
+  });
+}
+
+// 細かい文字が読めるよう、チラシの画像を何枚かに分ける（境目は少し重ねる）。
+// 描き直した画像なので、撮影場所などの付加情報は入らない
+async function makeShareTiles() {
+  clearShareFiles();
+  const status = $("tileStatus");
+  status.textContent = "画像を分けています…";
+  $("makeTilesBtn").disabled = true;
+  // 1枚を6つ（3×2）に分ける。画像が4枚以上なら4つ（2×2）にして、合計を上限の枚数に収める
+  const perImage = flyerImages.length * 6 <= SHARE_MAX_FILES ? 6 : 4;
+  const files = [];
+  try {
+    for (const [i, image] of flyerImages.entries()) {
+      const img = await loadImage(image.file);
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      let cols = 1;
+      let rows = 1;
+      if (w > TILE_MIN_SIZE || h > TILE_MIN_SIZE) {
+        if (perImage === 6) [cols, rows] = w >= h ? [3, 2] : [2, 3];
+        else [cols, rows] = [2, 2];
+      }
+      const tw = Math.ceil(w / cols);
+      const th = Math.ceil(h / rows);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x0 = Math.max(0, Math.round(c * tw - tw * TILE_OVERLAP));
+          const y0 = Math.max(0, Math.round(r * th - th * TILE_OVERLAP));
+          const x1 = Math.min(w, Math.round((c + 1) * tw + tw * TILE_OVERLAP));
+          const y1 = Math.min(h, Math.round((r + 1) * th + th * TILE_OVERLAP));
+          const canvas = document.createElement("canvas");
+          canvas.width = x1 - x0;
+          canvas.height = y1 - y0;
+          canvas.getContext("2d").drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, x1 - x0, y1 - y0);
+          const blob = await canvasToBlob(canvas);
+          files.push(new File([blob], `chirashi${i + 1}-${files.length + 1}.jpg`, { type: "image/jpeg" }));
+        }
+      }
+    }
+  } catch (err) {
+    status.textContent = "画像を分けられませんでした。画像を選び直してください。";
+    status.classList.add("error");
+    $("makeTilesBtn").disabled = flyerImages.length === 0;
+    return;
+  }
+  shareFiles = files;
+  $("makeTilesBtn").disabled = flyerImages.length === 0;
+
+  if (navigator.canShare && navigator.canShare({ files })) {
+    $("shareTilesBtn").hidden = false;
+    status.textContent = `${files.length}枚に分けました。「Claude アプリに共有する」を押し、共有先で Claude を選んでください。`;
+  } else {
+    showTileLinks();
+    status.textContent = `${files.length}枚に分けました。このブラウザは画像の共有に対応していないため、下の画像を1枚ずつ保存して、Claude アプリで添付してください。`;
+  }
+}
+
+// 共有できないときのために、分けた画像を保存できるよう並べる
+function showTileLinks() {
+  const list = $("tileLinks");
+  list.innerHTML = "";
+  for (const file of shareFiles) {
+    const url = URL.createObjectURL(file);
+    tileUrls.push(url);
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name;
+    const pic = document.createElement("img");
+    pic.src = url;
+    pic.alt = `${file.name} を保存`;
+    a.append(pic);
+    li.append(a);
+    list.append(li);
+  }
+  list.hidden = false;
+}
+
+async function shareTiles() {
+  const status = $("tileStatus");
+  status.classList.remove("error");
+  try {
+    await navigator.share({ files: shareFiles, title: "チラシの画像" });
+    status.textContent = "共有しました。次に「依頼文をコピーする」を押して、Claude アプリで画像と一緒に送ってください。";
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      status.textContent = "共有を取り消しました。もう一度「Claude アプリに共有する」を押せます。";
+      return;
+    }
+    showTileLinks();
+    status.textContent = "共有できませんでした。下の画像を1枚ずつ保存して、Claude アプリで添付してください。";
+    status.classList.add("error");
+  }
+}
+
+// 日付を「2026-12-20」の形にする
+function isoDay(time) {
+  const d = new Date(time);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// Claude アプリに送る依頼文（今日の日付・読み取る食材・答えの形を入れる）
+function buildClaudePrompt() {
+  const now = new Date();
+  const today = startOfDay(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const base = location.href.split(/[?#]/)[0];
+  const items = SALE_ITEMS.map((item) => `${item.id}=${item.label}`).join("、");
+  return [
+    "献立ナビ（献立を提案するアプリ）に特売の食材を渡したいので、添付したスーパーのチラシの画像を読んでください。画像は、チラシを細かく分けたものです。",
+    "",
+    `■今日：${formatUntil(today)}（${WEEKDAYS[now.getDay()]}）、${isoDay(today)}`,
+    "",
+    "■読み取る食材（id=名前）",
+    items,
+    "",
+    "■ルール",
+    "1. 上の食材に当てはまる特売の品だけを選ぶ。総菜・弁当・お菓子・調味料など、料理の材料にならない品は選ばない。",
+    "2. 品ごとに特売の期間を読み、「20日限り」「19・20日限り」「16水▶18金」などを年月日にする。期間が書いていない品は、チラシ全体の期間にする。",
+    "3. 今日より前に終わっている品は入れない。",
+    "4. 同じ食材が別の日にもあるときは、別々に書く（例：pork:2026-12-17,pork:2026-12-20~2026-12-21）。",
+    "5. 読み取りに自信がない品は入れず、一覧で「不確か」と書く。",
+    "",
+    "■答え方",
+    "最初に、次の形のリンクを1つだけ書いてください。期間が1日だけなら「id:年-月-日」、何日か続くなら「id:始めの日~終わりの日」と書き、品ごとにカンマでつなぎます。",
+    `${base}?sale=pork:${isoDay(today)}~${isoDay(tomorrow)},chicken:${isoDay(today)}`,
+    "そのあとに、読み取った品の一覧（食材・品名・価格・期間）を短く書いてください。",
+  ].join("\n");
+}
+
+async function copyPrompt() {
+  const text = buildClaudePrompt();
+  const area = $("promptText");
+  area.value = text;
+  area.hidden = false;
+  const status = $("copyStatus");
+  try {
+    await navigator.clipboard.writeText(text);
+    status.textContent = "依頼文をコピーしました。Claude アプリで、共有した画像と一緒に貼り付けて送ってください。";
+  } catch (err) {
+    // コピーできない環境（http で開いたときなど）では、文を選んだ状態にして手でコピーしてもらう
+    area.focus();
+    area.select();
+    status.textContent = "自動でコピーできませんでした。下の文を長押しし、すべて選択してコピーしてください。";
+  }
+}
+
+// Claude の答えを貼り付けたら、その中のリンク（sale=…）を探して反映する
+function applyPastedAnswer() {
+  const error = $("answerError");
+  error.textContent = "";
+  const match = /(?:^|[?&\s(（「])(sale=[^\s<>"'）)\]」]+)/.exec($("answerInput").value);
+  if (!match) {
+    error.textContent = "答えの中にリンク（sale=…）が見つかりませんでした。Claude の答えをすべてコピーして貼り付けてください。";
+    return;
+  }
+  applySaleLink(new URLSearchParams(match[1]), "貼り付けた答え");
+  $("answerInput").value = "";
+  $("linkNotice").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 // 条件の入力欄を変えたら保存する（数字は入力の途中でも保存する）
