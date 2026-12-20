@@ -11,6 +11,27 @@ const BASE_SERVINGS = 2;        // レシピの材料は2人分で書いてあ�
 const SALE_BONUS = 3;
 const SALE_BONUS_EXTRA = 0.5;   // 特売の食材を2つ以上使う場合、1つ増えるごとに足す点数
 
+// 5つの献立が同じ食材に偏らないよう、料理の「主な食材」を分類する（上から順に調べ、最初に当てはまったもの）
+// match / exclude の使い方は特売の食材（SALE_ITEMS）と同じ。どれにも当てはまらない料理は「その他」で、数を制限しない
+const MAIN_FOODS = [
+  { id: "chicken",   label: "鶏肉", match: ["鶏"], exclude: ["鶏がら"] },
+  { id: "pork",      label: "豚肉", match: ["豚"] },
+  { id: "beef",      label: "牛肉", match: ["牛"], exclude: ["牛乳", "牛蒡", "牛脂"] },
+  { id: "minced",    label: "合いびき肉", match: ["合いびき", "挽肉"] },
+  { id: "fish",      label: "魚", match: ["鮭", "サーモン", "さば", "あじ", "ぶり", "たら", "さんま", "いわし", "鯛",
+    "まぐろ", "かつお", "さわら", "かれい", "ほっけ", "うなぎ", "白身魚", "ツナ"], exclude: ["かつお節"] },
+  { id: "seafood",   label: "えび・いか・貝など", match: ["えび", "いか", "たこ", "だこ", "あさり", "はまぐり",
+    "かき（", "ほたて", "シーフード"], exclude: ["桜えび"] },
+  { id: "processed", label: "ハム・ベーコン・ウインナー", match: ["ハム", "ベーコン", "ウインナー", "ソーセージ"] },
+  { id: "egg",       label: "卵", match: ["卵"] },
+  { id: "soy",       label: "豆腐・大豆製品", match: ["豆腐", "厚揚げ", "油揚げ", "がんもどき", "納豆", "大豆", "おから"] },
+];
+const MAX_SAME_MAIN = 2;        // 同じ主な食材の料理は、5つのうちこの数まで（足りないときだけ超える）
+
+// 入力した条件をこの端末（ブラウザ）に保存して、次に開いたときも使う
+const STORAGE_KEY = "kondate-navi-conditions";
+const SALE_KEEP_DAYS = 7;       // 特売の食材のチェックは、この日数を過ぎたら戻さない（チラシの期間が終わるため）
+
 // チラシ画像の読み取り（文字認識）の設定
 const MAX_IMAGES = 5;             // アップロードできる画像の数
 // 文字認識の部品の置き場所。アプリと一緒に置いた vendor/tesseract/ を使う。
@@ -34,6 +55,8 @@ let currentPicks = [];   // いま表示している5つの献立
 let flyerImages = [];    // 選んだチラシ画像 { id, file, url }
 let nextImageId = 1;
 let ocrResult = null;    // まだ反映していない読み取り結果（反映・破棄すると null に戻す）
+let shownIds = [];       // 「ほかの献立を見る」で、これまでに出した料理の id（同じ料理を続けて出さないため）
+let pendingReshuffle = false; // 提案前の確認を出したとき、押されたのが「ほかの献立を見る」だったか
 
 // ---------------------------------------------------------------------
 // 季節：今日の日付から判定する（3〜5月:春、6〜8月:夏、9〜11月:秋、12〜2月:冬）
@@ -382,6 +405,7 @@ function applyOcrResult() {
     if (cb) cb.checked = true;
   }
   updateSaleCount();
+  saveConditions();
   ocrResult = null;
   $("pendingNotice").hidden = true;
 
@@ -491,8 +515,40 @@ function saleScore(usedCount) {
   return usedCount === 0 ? 0 : SALE_BONUS + SALE_BONUS_EXTRA * (usedCount - 1);
 }
 
-// 条件に合う献立を5つ選ぶ
-function pickRecipes({ people, budget, genre, season, useSeason, saleIds }) {
+// 料理の主な食材（MAIN_FOODS の id。当てはまらなければ "other"）
+function findMainFood(recipe) {
+  const main = MAIN_FOODS.find((food) =>
+    recipe.ingredients.some(([name]) => matchesSaleItem(name, food)));
+  return main ? main.id : "other";
+}
+const MAIN_FOOD_OF = new Map(RECIPES.map((r) => [r.id, findMainFood(r)]));
+
+// 候補のグループを前から順に使って、count 個選ぶ。
+// 同じ主な食材は MAX_SAME_MAIN 個までにし、そのグループだけで足りないときは、避けたものを点数順に足す
+function pickVaried(groups, count) {
+  const picks = [];
+  const used = {}; // 主な食材ごとの、選んだ数
+  const take = (c) => {
+    picks.push(c);
+    used[c.mainFood] = (used[c.mainFood] || 0) + 1;
+  };
+  for (const list of groups) {
+    const skipped = [];
+    for (const c of list) {
+      if (picks.length >= count) break;
+      if (c.mainFood !== "other" && (used[c.mainFood] || 0) >= MAX_SAME_MAIN) skipped.push(c);
+      else take(c);
+    }
+    for (const c of skipped) {
+      if (picks.length >= count) break;
+      take(c);
+    }
+  }
+  return picks;
+}
+
+// 条件に合う献立を5つ選ぶ。shownIds（これまでに出した料理）は、まだ出していない料理より後に回す
+function pickRecipes({ people, budget, genre, season, useSeason, saleIds }, shownIds = []) {
   const candidates = RECIPES
     .filter((r) => genre === "omakase" || r.genre === genre)
     .map((r) => {
@@ -500,6 +556,7 @@ function pickRecipes({ people, budget, genre, season, useSeason, saleIds }) {
       return {
         recipe: r,
         saleUsed,
+        mainFood: MAIN_FOOD_OF.get(r.id),
         // 毎回少し違う提案になるよう、点数にランダムな値を足す
         score: seasonScore(r, season, useSeason) + saleScore(saleUsed.length) + Math.random(),
         overBudget: r.cost * people > budget,
@@ -507,9 +564,14 @@ function pickRecipes({ people, budget, genre, season, useSeason, saleIds }) {
     });
 
   // 予算内のものを点数順に。足りなければ予算オーバーのものを安い順に追加する
+  // 優先する順：予算内 → まだ出していない → 主な食材が偏らない → 点数
   const within = candidates.filter((c) => !c.overBudget).sort((a, b) => b.score - a.score);
   const over = candidates.filter((c) => c.overBudget).sort((a, b) => a.recipe.cost - b.recipe.cost);
-  return [...within, ...over].slice(0, SUGGEST_COUNT);
+  const isNew = (c) => !shownIds.includes(c.recipe.id);
+  return pickVaried([
+    within.filter(isNew), within.filter((c) => !isNew(c)),
+    over.filter(isNew), over.filter((c) => !isNew(c)),
+  ], SUGGEST_COUNT);
 }
 
 // おすすめの理由を、特売・季節・予算・調理時間の条件から作る
@@ -579,7 +641,8 @@ function readConditions() {
   return { people, budget, genre, season: getSeason(new Date()), useSeason, saleIds: getCheckedSaleIds() };
 }
 
-function suggest() {
+// reshuffle が true（「ほかの献立を見る」）なら、これまでに出した料理をなるべく避ける
+function suggest(reshuffle = false) {
   const error = $("formError");
   error.textContent = "";
   try {
@@ -588,12 +651,17 @@ function suggest() {
     error.textContent = err.message;
     return;
   }
+  if (!reshuffle) shownIds = [];
   showSuggestions();
 }
 
 function showSuggestions() {
   const { people, budget, genre, season, useSeason, saleIds } = lastConditions;
-  currentPicks = pickRecipes(lastConditions);
+  currentPicks = pickRecipes(lastConditions, shownIds);
+  // まだ出していない料理だけでは足りず、前に出した料理が入ったら、記録をここからやり直す
+  const pickedIds = currentPicks.map((p) => p.recipe.id);
+  const repeated = pickedIds.some((id) => shownIds.includes(id));
+  shownIds = repeated ? pickedIds : [...shownIds, ...pickedIds];
 
   const genreText = genre === "omakase" ? "おまかせ" : GENRE_NAMES[genre];
   const saleText = saleIds.length ? `・特売の食材${saleIds.length}件` : "";
@@ -720,32 +788,98 @@ for (const id of ["imageInput", "cameraInput"]) {
   });
 }
 $("ocrBtn").addEventListener("click", readFlyers);
-$("saleList").addEventListener("change", updateSaleCount);
+$("saleList").addEventListener("change", () => { updateSaleCount(); saveConditions(); });
 $("clearSale").addEventListener("click", () => {
   document.querySelectorAll('input[name="sale"]').forEach((c) => { c.checked = false; });
   updateSaleCount();
+  saveConditions();
 });
 
+// ---------------------------------------------------------------------
+// 入力した条件の保存と復元（この端末のブラウザの中だけに保存し、外部には送らない）
+// ---------------------------------------------------------------------
+
+function readSaved() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return saved && typeof saved === "object" ? saved : null;
+  } catch (err) {
+    return null; // 保存できない設定のブラウザや、壊れた内容のときは使わない
+  }
+}
+
+function saveConditions() {
+  const sale = getCheckedSaleIds();
+  const old = readSaved();
+  // 特売の食材のチェックが前回と同じなら、チェックした日時は前回のままにする
+  const sameSale = old && Array.isArray(old.sale) && old.sale.join() === sale.join();
+  const data = {
+    people: $("people").value,
+    budget: $("budget").value,
+    genre: document.querySelector('input[name="genre"]:checked').value,
+    seasonMode: document.querySelector('input[name="seasonMode"]:checked').value,
+    sale,
+    saleSavedAt: sameSale && old.saleSavedAt ? old.saleSavedAt : Date.now(),
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (err) {
+    // 保存できない設定のブラウザでは保存しない（アプリはそのまま使える）
+  }
+}
+
+// 保存された値が選択肢にあるときだけ、そのラジオボタンを選ぶ
+function checkRadio(name, value) {
+  const radio = [...document.querySelectorAll(`input[name="${name}"]`)].find((r) => r.value === value);
+  if (radio) radio.checked = true;
+}
+
+function restoreConditions() {
+  const saved = readSaved();
+  if (!saved) return;
+  const people = Number(saved.people);
+  if (Number.isInteger(people) && people >= 1 && people <= 10) $("people").value = people;
+  const budget = Number(saved.budget);
+  if (Number.isFinite(budget) && budget >= 100) $("budget").value = budget;
+  checkRadio("genre", saved.genre);
+  checkRadio("seasonMode", saved.seasonMode);
+
+  const keepMs = SALE_KEEP_DAYS * 24 * 60 * 60 * 1000;
+  if (Array.isArray(saved.sale) && Date.now() - Number(saved.saleSavedAt) < keepMs) {
+    for (const cb of document.querySelectorAll('input[name="sale"]')) {
+      cb.checked = saved.sale.includes(cb.value);
+    }
+    updateSaleCount();
+  }
+}
+
+// 条件の入力欄を変えたら保存する（数字は入力の途中でも保存する）
+for (const id of ["people", "budget"]) $(id).addEventListener("input", saveConditions);
+for (const radio of document.querySelectorAll('input[name="genre"], input[name="seasonMode"]')) {
+  radio.addEventListener("change", saveConditions);
+}
+
 // 読み取り結果を確認しないまま提案しようとしたら、アプリ内で確認する
-function requestSuggest() {
+function requestSuggest(reshuffle = false) {
+  pendingReshuffle = reshuffle;
   if (ocrResult && !ocrResult.skipped) {
     $("pendingNotice").hidden = false;
     $("pendingNotice").scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
   $("pendingNotice").hidden = true;
-  suggest();
+  suggest(reshuffle);
 }
-$("applyAndSuggest").addEventListener("click", () => { applyOcrResult(); suggest(); });
+$("applyAndSuggest").addEventListener("click", () => { applyOcrResult(); suggest(pendingReshuffle); });
 $("suggestWithout").addEventListener("click", () => {
   // 今回の読み取り結果は反映せずに提案する（確認欄は残すので、あとから反映もできる）
   if (ocrResult) ocrResult.skipped = true;
   $("pendingNotice").hidden = true;
-  suggest();
+  suggest(pendingReshuffle);
 });
-$("suggestBtn").addEventListener("click", requestSuggest);
-// 「ほかの献立を見る」も、その時点の入力欄の条件を読み直して提案する
-$("reshuffleBtn").addEventListener("click", requestSuggest);
+$("suggestBtn").addEventListener("click", () => requestSuggest(false));
+// 「ほかの献立を見る」も、その時点の入力欄の条件を読み直して提案する（前に出した料理はなるべく避ける）
+$("reshuffleBtn").addEventListener("click", () => requestSuggest(true));
 $("backBtn").addEventListener("click", () => {
   $("recipe").hidden = true;
   $("results").scrollIntoView({ behavior: "smooth" });
@@ -753,4 +887,5 @@ $("backBtn").addEventListener("click", () => {
 
 showToday();
 renderSaleList();
+restoreConditions();
 renderImages();
