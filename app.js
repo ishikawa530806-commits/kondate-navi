@@ -41,7 +41,7 @@ const MENU_DAY_MAX = 7;           // 「献立を作る日」は今日からこ�
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Claude アプリでチラシを読んでもらうときの設定（画像を分けて共有し、依頼文をコピーする）
-const SHARE_MAX_FILES = 20;       // 共有する画像の数の上限（Claude アプリで1回に添付できる数に収める）
+const SHARE_MAX_FILES = 10;       // 共有する画像の数の上限（Chrome などは1回に10ファイルまでしか共有できない）
 const TILE_MIN_SIZE = 1600;       // 縦も横もこれ以下の小さな画像は分けない
 const TILE_OVERLAP = 0.04;        // 分けた境目で文字が切れないよう、となりの画像と重ねる割合
 
@@ -271,8 +271,12 @@ async function readFlyers() {
         ...paths,
         logger: (m) => {
           if (m.status === "recognizing text") {
-            setProgress(((current + m.progress) / total) * 100,
-              `画像${current + 1} / ${total}枚目を読み取っています…（${Math.round(m.progress * 100)}%）`);
+            // バーと文字の % はどちらも全体の進み具合にする（画像ごとの % だと、2枚目の途中でバーと合わなくなるため）
+            const overall = ((current + m.progress) / total) * 100;
+            const text = m.progress >= 1
+              ? `画像${current + 1} / ${total}枚目の読み取り結果をまとめています…（全体 ${Math.round(overall)}%）`
+              : `画像${current + 1} / ${total}枚目を読み取っています…（全体 ${Math.round(overall)}%）`;
+            setProgress(overall, text);
           }
         },
       });
@@ -285,7 +289,7 @@ async function readFlyers() {
     const perImage = [];
     for (current = 0; current < total; current++) {
       const img = flyerImages[current];
-      setProgress((current / total) * 100, `画像${current + 1} / ${total}枚目を準備しています…`);
+      setProgress((current / total) * 100, `画像${current + 1} / ${total}枚目を準備しています…（全体 ${Math.round((current / total) * 100)}%）`);
       try {
         const canvas = await imageToCanvas(img.file);
         const { data } = await worker.recognize(canvas);
@@ -1201,8 +1205,8 @@ async function makeShareTiles() {
   const status = $("tileStatus");
   status.textContent = "画像を分けています…";
   $("makeTilesBtn").disabled = true;
-  // 1枚を6つ（3×2）に分ける。画像が4枚以上なら4つ（2×2）にして、合計を上限の枚数に収める
-  const perImage = flyerImages.length * 6 <= SHARE_MAX_FILES ? 6 : 4;
+  // 合計が上限（10枚）に収まるよう、1枚を分ける数を決める：1枚なら6つ（3×2）、2枚なら4つ（2×2）、3枚以上なら2つ
+  const perImage = [6, 4, 2, 1].find((n) => flyerImages.length * n <= SHARE_MAX_FILES) || 1;
   const files = [];
   try {
     for (const [i, image] of flyerImages.entries()) {
@@ -1213,7 +1217,8 @@ async function makeShareTiles() {
       let rows = 1;
       if (w > TILE_MIN_SIZE || h > TILE_MIN_SIZE) {
         if (perImage === 6) [cols, rows] = w >= h ? [3, 2] : [2, 3];
-        else [cols, rows] = [2, 2];
+        else if (perImage === 4) [cols, rows] = [2, 2];
+        else if (perImage === 2) [cols, rows] = w >= h ? [2, 1] : [1, 2]; // 長い方を半分にする
       }
       const tw = Math.ceil(w / cols);
       const th = Math.ceil(h / rows);
@@ -1283,7 +1288,9 @@ async function shareTiles() {
       return;
     }
     showTileLinks();
-    status.textContent = "共有できませんでした。下の画像を1枚ずつ保存して、Claude アプリで添付してください。";
+    // 原因を調べられるよう、ブラウザが返したエラーの種類も出す
+    const reason = err && err.name ? `（エラーの種類：${err.name}）` : "";
+    status.textContent = `共有できませんでした${reason}。下の画像を1枚ずつ保存して、Claude アプリで添付してください。`;
     status.classList.add("error");
   }
 }
