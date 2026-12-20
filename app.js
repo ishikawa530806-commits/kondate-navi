@@ -681,7 +681,6 @@ function showSuggestions() {
     card.type = "button";
     card.className = "menu-card";
     card.innerHTML = `
-      <div class="dish-img ${escapeHtml(r.genre)}" aria-hidden="true">${dishIllustration(r)}</div>
       <div class="menu-card-body">
         <p class="menu-card-name">${escapeHtml(r.name)}</p>
         <p class="menu-card-meta">
@@ -700,173 +699,6 @@ function showSuggestions() {
   $("recipe").hidden = true;
   $("results").hidden = false;
   $("results").scrollIntoView({ behavior: "smooth" });
-}
-
-// ---------------------------------------------------------------------
-// 料理の種類ごとのイラスト（献立カードとレシピに表示する）
-// ---------------------------------------------------------------------
-
-// 料理の種類。料理名を上から順に調べ、最初に当てはまったものにする
-//   words   : 料理名にこの言葉が含まれていれば、その種類
-//   exclude : （任意）料理名にこの言葉が含まれていれば、その種類にはしない（例：「回鍋肉」は「鍋」ではない）
-//   mainFoods: （任意）主な食材（MAIN_FOODS の id）がこれなら、その種類
-// どれにも当てはまらない料理は「肉料理・おかず」（main）
-const DISH_KINDS = [
-  { id: "curry",    label: "カレー", words: ["カレー", "ハヤシ", "ハッシュド"] },
-  { id: "don",      label: "丼もの", words: ["丼", "ロコモコ"] },
-  { id: "gratin",   label: "グラタン・オーブン料理", words: ["グラタン", "ドリア", "ラザニア", "キッシュ", "ポットパイ", "チーズ焼き", "ミートローフ", "パン粉焼き"],
-    exclude: ["スープ"] },
-  { id: "noodle",   label: "麺類", words: ["うどん", "そば", "そうめん", "ラーメン", "麺", "冷やし中華", "タンメン"], exclude: ["甜麺醤"] },
-  { id: "salad",    label: "サラダ・和え物", words: ["サラダ", "和え", "おひたし", "酢の物", "浅漬け", "漬け", "マリネ", "カプレーゼ", "冷ややっこ",
-    "棒棒鶏", "よだれ鶏", "カルパッチョ", "バーニャカウダ", "納豆", "おかかポン酢"], exclude: ["南蛮漬け", "茶漬け"] },
-  { id: "pasta",    label: "パスタ", words: ["パスタ", "スパゲッティ", "ナポリタン", "カルボナーラ", "ペペロンチーノ", "ジェノベーゼ", "マカロニ"],
-    exclude: ["ミルクスープ"] },
-  { id: "bread",    label: "パン", words: ["トースト", "サンド", "マフィン"] },
-  { id: "soup",     label: "汁物・スープ", words: ["汁", "スープ", "吸い物", "ポタージュ", "ミネストローネ", "チャウダー", "ガスパチョ", "雑煮", "酸辣湯"] },
-  { id: "nabe",     label: "鍋・煮込み", words: ["鍋", "おでん", "すき焼き", "水炊き", "しゃぶ", "湯豆腐", "フォンデュ", "ポトフ", "シチュー", "煮込み",
-    "ボルシチ", "芋煮", "ストロガノフ", "ロールキャベツ"], exclude: ["回鍋肉"] },
-  { id: "rice",     label: "ご飯もの", words: ["ご飯", "ごはん", "炊き込み", "チャーハン", "ピラフ", "リゾット", "おにぎり", "寿司", "めし", "おこわ",
-    "がゆ", "パエリア", "オムライス", "茶漬け", "ライス", "飯"] },
-  { id: "fried",    label: "揚げ物", words: ["揚げ", "天ぷら", "フライ", "カツ", "とんかつ", "コロッケ", "春巻き", "油淋鶏", "竜田", "南蛮", "大学いも"],
-    exclude: ["油揚げ", "厚揚げ", "フライパン"] },
-  { id: "dumpling", label: "餃子・点心", words: ["餃子", "しゅうまい", "ワンタン", "大根もち"] },
-  { id: "egg",      label: "卵料理", words: ["オムレツ", "卵焼き", "だし巻き", "かに玉", "ニラ玉", "卵とじ", "とん平焼き", "エッグ", "ピカタ"] },
-  { id: "stirfry",  label: "炒め物", words: ["炒め", "チャンプルー", "回鍋肉", "青椒肉絲", "八宝菜", "麻婆", "エビチリ", "えびマヨ", "チリソース", "酢豚",
-    "きんぴら", "アヒージョ"] },
-  { id: "nimono",   label: "煮物", words: ["煮", "肉じゃが", "卯の花", "あんかけ", "甘酢あん", "ふろふき", "ラタトゥイユ"] },
-  { id: "fish",     label: "魚料理", mainFoods: ["fish", "seafood"] },
-  { id: "main",     label: "肉料理・おかず", words: [] },
-];
-
-function findDishKind(recipe) {
-  const kind = DISH_KINDS.find((k) => {
-    if (k.exclude && k.exclude.some((w) => recipe.name.includes(w))) return false;
-    if (k.words && k.words.some((w) => recipe.name.includes(w))) return true;
-    return Boolean(k.mainFoods && k.mainFoods.includes(MAIN_FOOD_OF.get(recipe.id)));
-  });
-  return kind ? kind.id : "main";
-}
-const DISH_KIND_OF = new Map(RECIPES.map((r) => [r.id, findDishKind(r)]));
-
-// イラスト（SVG）。色は style.css の --ill-… の名前を使う（i-○○ のクラスで色を付ける）
-//   i-o : 輪郭の線を付ける　i-l : 線だけ（塗らない）　i-steam : 湯気　i-stick : 箸
-const gyoza = (x) =>
-  `<path class="i-noodle i-o" d="M${x} 86 Q${x + 14} 52 ${x + 42} 70 Q${x + 32} 92 ${x} 86 Z"/>` +
-  `<path class="i-l" opacity=".45" d="M${x + 14} 70 l3 6 M${x + 22} 65 l2 7 M${x + 31} 65 l0 7"/>`;
-const PLATE = `<ellipse class="i-plate i-o" cx="80" cy="78" rx="66" ry="27"/><ellipse class="i-l" opacity=".2" cx="80" cy="76" rx="50" ry="18"/>`;
-const DISH_ILLUSTRATIONS = {
-  don: `<path class="i-bowl2 i-o" d="M66 98 L69 108 H91 L94 98 Z"/>
-    <path class="i-bowl2 i-o" d="M24 56 C26 90 50 101 80 101 C110 101 134 90 136 56 Z"/>
-    <path class="i-l" opacity=".3" d="M34 74 C54 84 106 84 126 74"/>
-    <ellipse class="i-rice i-o" cx="80" cy="56" rx="56" ry="12"/>
-    <path class="i-brown i-o" d="M38 56 C40 44 58 40 70 46 C78 38 96 38 104 46 C114 42 124 48 122 56 C104 64 56 64 38 56 Z"/>
-    <path class="i-l" opacity=".5" d="M72 45 L69 58 M88 43 L87 59 M104 47 L104 58"/>
-    <path class="i-yellow i-o" d="M52 52 C56 44 68 44 72 50 C68 58 56 58 52 52 Z"/>
-    <circle class="i-green i-o" cx="96" cy="50" r="4"/><circle class="i-green i-o" cx="112" cy="52" r="3"/>`,
-  rice: `<path class="i-bowl i-o" d="M70 97 L72 106 H88 L90 97 Z"/>
-    <path class="i-bowl i-o" d="M40 62 C42 90 58 99 80 99 C102 99 118 90 120 62 Z"/>
-    <path class="i-l" opacity=".3" d="M46 76 C62 84 98 84 114 76"/>
-    <path class="i-rice i-o" d="M42 63 C44 40 60 30 80 30 C100 30 116 40 118 63 C100 67 60 67 42 63 Z"/>
-    <path class="i-l" opacity=".45" d="M60 46 l4 -2 M74 39 l4 1 M90 43 l3 3 M101 52 l4 -1 M66 56 l3 2 M84 53 l4 0"/>
-    <path class="i-stick" d="M98 16 L136 64"/><path class="i-stick" d="M108 12 L144 58"/>`,
-  curry: `${PLATE}
-    <path class="i-rice i-o" d="M28 76 C28 58 50 50 72 54 C78 64 78 86 72 96 C48 98 28 90 28 76 Z"/>
-    <path class="i-l" opacity=".45" d="M40 68 l4 -1 M52 62 l4 1 M48 80 l3 2 M60 72 l4 0"/>
-    <path class="i-brown i-o" d="M72 54 C100 48 134 58 132 76 C130 92 100 100 72 96 C78 86 78 64 72 54 Z"/>
-    <rect class="i-orange i-o" x="88" y="62" width="12" height="10" rx="3"/>
-    <rect class="i-yellow i-o" x="108" y="72" width="12" height="10" rx="3"/>
-    <rect class="i-dark i-o" x="90" y="80" width="11" height="9" rx="3"/>`,
-  noodle: `<path class="i-bowl i-o" d="M66 99 L69 108 H91 L94 99 Z"/>
-    <path class="i-bowl i-o" d="M22 58 C24 92 50 102 80 102 C110 102 136 92 138 58 Z"/>
-    <path class="i-l" opacity=".35" d="M40 82 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6"/>
-    <ellipse class="i-brown i-o" cx="80" cy="58" rx="58" ry="12"/>
-    <path class="i-noodle-l" d="M42 60 C50 52 58 66 66 58 C74 50 82 66 90 58 C98 50 106 64 114 58"/>
-    <ellipse class="i-plate i-o" cx="52" cy="56" rx="9" ry="4.5"/><path class="i-l" d="M49 56 q3 -3 6 0" opacity=".6"/>
-    <circle class="i-green i-o" cx="68" cy="54" r="3"/><circle class="i-green i-o" cx="76" cy="57" r="2.5"/>
-    <path class="i-noodle-l" d="M94 56 C93 42 96 30 100 22"/><path class="i-noodle-l" d="M102 56 C102 42 105 30 109 22"/>
-    <path class="i-stick" d="M80 22 L144 12"/><path class="i-stick" d="M82 29 L146 21"/>`,
-  pasta: `${PLATE}
-    <ellipse class="i-noodle i-o" cx="78" cy="70" rx="40" ry="17"/>
-    <path class="i-l" opacity=".5" d="M46 68 C60 60 96 60 110 68 M50 74 C66 66 92 66 106 74 M58 80 C70 74 88 74 98 80"/>
-    <path class="i-red i-o" d="M60 62 C64 52 94 52 98 62 C90 69 68 69 60 62 Z"/>
-    <path class="i-green i-o" d="M80 56 C84 50 92 50 92 54 C88 58 84 58 80 56 Z"/>`,
-  soup: `<path class="i-bowl2 i-o" d="M68 98 L71 106 H89 L92 98 Z"/>
-    <path class="i-bowl2 i-o" d="M28 62 C30 92 54 100 80 100 C106 100 130 92 132 62 Z"/>
-    <ellipse class="i-soup i-o" cx="80" cy="62" rx="52" ry="11"/>
-    <rect class="i-plate i-o" x="56" y="57" width="10" height="8" rx="2"/><rect class="i-plate i-o" x="72" y="60" width="9" height="7" rx="2"/>
-    <circle class="i-green i-o" cx="94" cy="61" r="3.5"/><circle class="i-green i-o" cx="103" cy="58" r="3"/>
-    <path class="i-steam" d="M62 44 C56 36 68 30 62 20 M80 42 C74 34 86 28 80 16 M98 44 C92 36 104 30 98 20"/>`,
-  nabe: `<ellipse class="i-bowl i-o" cx="22" cy="70" rx="9" ry="6"/><ellipse class="i-bowl i-o" cx="138" cy="70" rx="9" ry="6"/>
-    <path class="i-bowl i-o" d="M26 60 C26 92 50 104 80 104 C110 104 134 92 134 60 Z"/>
-    <path class="i-l" opacity=".3" d="M34 78 C54 86 106 86 126 78"/>
-    <path class="i-plate i-o" d="M22 60 C28 40 52 32 80 32 C108 32 132 40 138 60 C112 67 48 67 22 60 Z"/>
-    <path class="i-l" opacity=".3" d="M40 50 C56 44 104 44 120 50"/>
-    <ellipse class="i-bowl i-o" cx="80" cy="31" rx="10" ry="5"/>
-    <path class="i-steam" d="M42 30 C37 22 47 18 42 8 M118 30 C113 22 123 18 118 8"/>`,
-  nimono: `<path class="i-bowl2 i-o" d="M70 96 L72 104 H88 L90 96 Z"/>
-    <path class="i-bowl2 i-o" d="M30 64 C34 90 54 98 80 98 C106 98 126 90 130 64 Z"/>
-    <ellipse class="i-dark i-o" cx="80" cy="64" rx="50" ry="10"/>
-    <path class="i-yellow i-o" d="M46 64 C42 50 58 42 68 50 C74 58 66 68 56 68 Z"/>
-    <path class="i-orange i-o" d="M70 62 L82 42 L94 62 Z"/>
-    <path class="i-brown i-o" d="M92 62 C94 50 112 48 114 60 C108 68 96 68 92 62 Z"/>
-    <circle class="i-green i-o" cx="102" cy="48" r="4"/><circle class="i-green i-o" cx="64" cy="46" r="3.5"/>`,
-  fish: `<rect class="i-plate i-o" x="12" y="58" width="136" height="44" rx="9"/>
-    <path class="i-brown i-o" d="M30 80 C44 64 86 62 108 74 L130 62 L125 80 L130 96 L108 86 C86 96 44 94 30 80 Z"/>
-    <circle class="i-plate i-o" cx="43" cy="77" r="3"/>
-    <path class="i-l" d="M55 70 C51 76 51 84 55 90"/>
-    <path class="i-l" opacity=".45" d="M72 70 l-4 18 M86 70 l-4 18 M100 72 l-4 15"/>
-    <path class="i-green i-o" d="M114 100 C116 92 128 90 132 96 C128 102 118 104 114 100 Z"/>`,
-  stirfry: `<rect class="i-pan i-o" x="118" y="52" width="40" height="10" rx="5" transform="rotate(-14 118 57)"/>
-    <ellipse class="i-pan i-o" cx="70" cy="72" rx="58" ry="29"/>
-    <ellipse class="i-pan2" cx="70" cy="70" rx="47" ry="21"/>
-    <path class="i-green i-o" d="M38 66 C44 56 58 60 56 68 C50 74 40 72 38 66 Z"/>
-    <rect class="i-orange i-o" x="60" y="56" width="14" height="7" rx="2" transform="rotate(18 67 60)"/>
-    <path class="i-brown i-o" d="M76 72 C82 62 100 64 98 74 C92 80 80 80 76 72 Z"/>
-    <path class="i-plate i-o" d="M50 78 C54 72 66 74 64 80 C60 84 52 84 50 78 Z"/>
-    <rect class="i-green i-o" x="86" y="58" width="14" height="6" rx="3" transform="rotate(-24 93 61)"/>
-    <path class="i-red i-o" d="M100 76 C104 72 112 74 110 79 C106 82 101 81 100 76 Z"/>
-    <path class="i-steam" d="M44 40 q6 -6 0 -12 M70 36 q6 -6 0 -12 M96 40 q6 -6 0 -12"/>`,
-  fried: `${PLATE}
-    <path class="i-green i-o" d="M94 74 C98 56 130 54 136 70 C128 84 104 86 94 74 Z"/>
-    <path class="i-l" opacity=".4" d="M102 70 l24 -5 M104 76 l24 -5"/>
-    <path class="i-brown i-o" d="M34 78 C28 68 38 58 48 62 C54 54 66 60 64 68 C72 72 68 84 58 84 C52 92 38 88 34 78 Z"/>
-    <path class="i-brown i-o" d="M58 66 C58 54 72 50 80 56 C90 54 94 66 88 72 C90 82 76 86 70 80 C60 82 54 74 58 66 Z"/>
-    <path class="i-brown i-o" d="M66 88 C62 80 72 74 80 78 C88 74 96 82 92 88 C94 96 80 100 74 96 C66 98 62 92 66 88 Z"/>
-    <path class="i-l" opacity=".45" d="M44 72 l1 1 M54 78 l1 1 M70 62 l1 1 M80 66 l1 1 M76 86 l1 1"/>
-    <path class="i-yellow i-o" d="M100 92 C104 84 118 84 122 92 Z"/>`,
-  salad: `<path class="i-plate i-o" d="M70 98 L72 104 H88 L90 98 Z"/>
-    <path class="i-plate i-o" d="M24 62 C28 92 52 100 80 100 C108 100 132 92 136 62 Z"/>
-    <path class="i-green i-o" d="M28 64 C24 48 42 38 54 46 C58 32 80 28 88 40 C98 30 120 34 120 48 C132 46 138 58 132 64 C100 70 60 70 28 64 Z"/>
-    <path class="i-l" opacity=".4" d="M46 58 l8 -8 M78 54 l2 -12 M104 56 l-6 -8"/>
-    <circle class="i-red i-o" cx="60" cy="56" r="8"/><circle class="i-red i-o" cx="100" cy="52" r="7"/>
-    <circle class="i-yellow i-o" cx="81" cy="60" r="5"/>`,
-  main: `${PLATE}
-    <path class="i-brown i-o" d="M38 74 C38 60 60 54 78 56 C96 58 104 66 102 76 C100 88 78 92 60 90 C46 88 38 82 38 74 Z"/>
-    <path class="i-dark i-o" d="M48 68 C54 58 90 58 94 68 C86 76 56 76 48 68 Z"/>
-    <circle class="i-green i-o" cx="114" cy="66" r="8"/><circle class="i-green i-o" cx="124" cy="73" r="7"/>
-    <path class="i-orange i-o" d="M106 84 C112 78 126 80 126 86 C120 92 110 92 106 84 Z"/>`,
-  gratin: `<rect class="i-bowl i-o" x="10" y="62" width="22" height="11" rx="5"/><rect class="i-bowl i-o" x="128" y="62" width="22" height="11" rx="5"/>
-    <path class="i-bowl i-o" d="M24 62 C24 92 46 100 80 100 C114 100 136 92 136 62 Z"/>
-    <ellipse class="i-yellow i-o" cx="80" cy="62" rx="56" ry="17"/>
-    <ellipse class="i-brown" cx="60" cy="59" rx="9" ry="4"/><ellipse class="i-brown" cx="92" cy="66" rx="11" ry="4"/>
-    <ellipse class="i-brown" cx="106" cy="56" rx="6" ry="3"/><ellipse class="i-brown" cx="72" cy="69" rx="5" ry="2.5"/>
-    <circle class="i-green" cx="82" cy="55" r="2.5"/><circle class="i-green" cx="66" cy="64" r="2"/>
-    <path class="i-steam" d="M60 40 C54 32 66 26 60 16 M100 40 C94 32 106 26 100 16"/>`,
-  bread: `<ellipse class="i-plate i-o" cx="80" cy="94" rx="62" ry="14"/>
-    <path class="i-brown i-o" d="M46 94 L46 50 C34 48 32 30 50 25 C62 17 98 17 110 25 C128 30 126 48 114 50 L114 94 Z"/>
-    <path class="i-noodle i-o" d="M53 90 L53 46 C44 44 44 32 54 30 C66 24 94 24 106 30 C116 32 116 44 107 46 L107 90 Z"/>
-    <rect class="i-yellow i-o" x="69" y="48" width="22" height="15" rx="3"/>`,
-  egg: `${PLATE}
-    <path class="i-yellow i-o" d="M26 74 C38 52 122 52 134 74 C122 94 38 94 26 74 Z"/>
-    <path class="i-red-l" d="M48 72 q6 -7 12 0 t12 0 t12 0 t12 0 t12 0"/>
-    <path class="i-l" opacity=".3" d="M42 84 C62 90 98 90 118 84"/>
-    <circle class="i-green i-o" cx="122" cy="92" r="5"/>`,
-  dumpling: `${PLATE}${gyoza(26)}${gyoza(56)}${gyoza(86)}`,
-};
-
-function dishIllustration(recipe) {
-  const art = DISH_ILLUSTRATIONS[DISH_KIND_OF.get(recipe.id)] || DISH_ILLUSTRATIONS.main;
-  return `<svg class="dish-svg" viewBox="0 0 160 120" focusable="false" aria-hidden="true">${art}</svg>`;
 }
 
 // ---------------------------------------------------------------------
@@ -928,7 +760,6 @@ function showRecipe(index) {
     .join("");
 
   $("recipeBody").innerHTML = `
-    <div class="dish-img large ${escapeHtml(r.genre)}" aria-hidden="true">${dishIllustration(r)}</div>
     <h2 class="recipe-title">${escapeHtml(r.name)}</h2>
     <p class="menu-card-meta">
       <span class="badge">${GENRE_NAMES[r.genre]}</span>
